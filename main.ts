@@ -10,15 +10,38 @@
 // Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR stand in for /bot and /output:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Validate the entry before copying it, so a malformed POSTS.json fails
+// loudly instead of being handed to the house as a broken list. The
+// validation reads only the repository's own file: no network, no wall
+// clock, no files outside the repository, and the same input always
+// produces the same output bytes.
+function validatePosts(path: string): void {
+  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !Array.isArray((parsed as { posts?: unknown }).posts) ||
+    (parsed as { posts: unknown[] }).posts.length < 1 ||
+    (parsed as { posts: unknown[] }).posts.length > 4 ||
+    !(parsed as { posts: unknown[] }).posts.every(
+      (p) => typeof p === 'string' && /^https:\/\/(www\.|mobile\.)?(x|twitter)\.com\/[^/]+\/status\/\d+/.test(p),
+    )
+  ) {
+    throw new Error('POSTS.json must hold {"posts": [...]} with 1 to 4 https://x.com/<handle>/status/<id> addresses');
+  }
+}
+
 mkdirSync(OUTPUT_DIR, { recursive: true });
 try {
-  copyFileSync(join(BOT_DIR, 'POSTS.json'), join(OUTPUT_DIR, 'POSTS.json'));
+  const source = join(BOT_DIR, 'POSTS.json');
+  validatePosts(source);
+  copyFileSync(source, join(OUTPUT_DIR, 'POSTS.json'));
 } catch (err) {
   console.error(`POSTS.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
   process.exit(1);
